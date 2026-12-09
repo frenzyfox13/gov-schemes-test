@@ -121,3 +121,103 @@
         <span class="dot"></span>
         <h1>India Schemes & Policy Monitor</h1>
       </div>
+      <div class="stats" id="stats">Loading feed...</div>
+    </header>
+
+    <div class="controls">
+      <input type="search" id="search" placeholder="Search schemes, ministries, MSME, subsidy..." />
+      <div class="chips" id="chips">
+        <button class="chip active" data-filter="all">All</button>
+        <button class="chip" data-filter="scheme">Schemes & Policy</button>
+        <button class="chip" data-filter="business">MSME & Business</button>
+      </div>
+    </div>
+
+    <div class="grid" id="grid"></div>
+    <div class="empty" id="empty" style="display:none;">No matching records found.</div>
+  </div>
+
+  <script>
+    function parseCSV(text) {
+      const rows = [];
+      let row = [], cell = "", inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i], next = text[i + 1];
+        if (inQuotes) {
+          if (c === '"' && next === '"') { cell += '"'; i++; }
+          else if (c === '"') { inQuotes = false; }
+          else { cell += c; }
+        } else {
+          if (c === '"') { inQuotes = true; }
+          else if (c === ',') { row.push(cell); cell = ""; }
+          else if (c === '\n' || c === '\r') {
+            if (c === '\r' && next === '\n') i++;
+            row.push(cell);
+            if (row.some(v => v.trim() !== "")) rows.push(row);
+            row = []; cell = "";
+          } else { cell += c; }
+        }
+      }
+      if (cell.length || row.length) { row.push(cell); rows.push(row); }
+      const headers = rows.shift() || [];
+      return rows.map(r => Object.fromEntries(headers.map((h, idx) => [h.trim(), (r[idx] || "").trim()])));
+    }
+
+    let allItems = [], activeFilter = "all";
+
+    function render() {
+      const q = document.getElementById("search").value.toLowerCase();
+      const filtered = allItems.filter(item => {
+        const hay = `${item.title} ${item.summary} ${item.source}`.toLowerCase();
+        const matchesSearch = !q || hay.includes(q);
+        let matchesChip = true;
+        if (activeFilter === "scheme") matchesChip = /scheme|yojana|योजना|policy|नीति|mission|cabinet|मंजूरी/.test(hay);
+        if (activeFilter === "business") matchesChip = /msme|business|startup|udyog|credit|subsidy|export|उद्योग|व्यापार/.test(hay);
+        return matchesSearch && matchesChip;
+      });
+
+      const grid = document.getElementById("grid");
+      const empty = document.getElementById("empty");
+      grid.innerHTML = "";
+      empty.style.display = filtered.length ? "none" : "block";
+
+      filtered.slice().reverse().forEach(item => {
+        const card = document.createElement("article");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="card-meta">
+            <span class="badge"></span>
+            <span></span>
+          </div>
+          <h2></h2>
+          <p></p>
+          <a target="_blank" rel="noopener noreferrer">Open Official Source →</a>
+        `;
+        card.querySelector(".badge").textContent = item.source || "Official";
+        card.querySelectorAll(".card-meta span")[1].textContent = item.scraped_at || "";
+        card.querySelector("h2").textContent = item.title;
+        card.querySelector("p").textContent = item.summary || "Click below to read the full official notification.";
+        card.querySelector("a").href = item.url || "#";
+        grid.appendChild(card);
+      });
+
+      const latest = allItems[allItems.length - 1]?.scraped_at || "N/A";
+      document.getElementById("stats").textContent = `${filtered.length} / ${allItems.length} items · Updated ${latest}`;
+    }
+
+    document.getElementById("search").addEventListener("input", render);
+    document.getElementById("chips").addEventListener("click", e => {
+      if (!e.target.classList.contains("chip")) return;
+      document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+      e.target.classList.add("active");
+      activeFilter = e.target.dataset.filter;
+      render();
+    });
+
+    fetch("schemes.csv?t=" + Date.now())
+      .then(r => r.text())
+      .then(text => { allItems = parseCSV(text); render(); })
+      .catch(() => { document.getElementById("stats").textContent = "Failed to load schemes.csv"; });
+  </script>
+</body>
+</html>

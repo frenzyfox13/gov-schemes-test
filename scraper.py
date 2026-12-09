@@ -1,14 +1,11 @@
 import csv
 import os
 from datetime import datetime, timezone
-import requests
 from bs4 import BeautifulSoup
+from playwright.sync_api import sync_playwright
 
 URL = "https://www.msme.gov.in/offerings"
 CSV_FILE = "schemes.csv"
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-}
 
 
 def load_existing_keys(filepath):
@@ -20,32 +17,48 @@ def load_existing_keys(filepath):
 
 
 def fetch_msme_schemes():
-    resp = requests.get(URL, headers=HEADERS, timeout=25)
-    resp.raise_for_status()
-    soup = BeautifulSoup(resp.text, "html.parser")
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        )
+        page.goto(URL, wait_until="networkidle", timeout=45000)
+        page.wait_for_timeout(3000)
+        html = page.content()
+        print("Page title:", page.title())
+        browser.close()
 
+    soup = BeautifulSoup(html, "html.parser")
     items = []
-    seen_in_run = set()
+    seen = set()
 
-    for card in soup.select("div.views-row, article, .card"):
-        title_el = card.select_one("h2, h3, h4, .views-field-title, a")
-        if not title_el:
+    for p_tag in soup.find_all("p"):
+        summary = " ".join(p_tag.get_text(" ", strip=True).split())
+        if len(summary) < 60 or "cookies" in summary.lower():
             continue
-        title = " ".join(title_el.get_text(" ", strip=True).split())
+
+        parent = p_tag.parent
+        if not parent:
+            continue
+
+        heading = parent.find(["h2", "h3", "h4", "h5", "strong"])
+        if not heading and parent.parent:
+            heading = parent.parent.find(["h2", "h3", "h4", "h5", "strong"])
+        if not heading:
+            continue
+
+        title = " ".join(heading.get_text(" ", strip=True).split())
         if len(title) < 5:
             continue
 
-        link_el = card.select_one("a[href]")
+        link_el = parent.find("a", href=True) or (parent.parent.find("a", href=True) if parent.parent else None)
         href = link_el["href"].strip() if link_el else URL
         if href.startswith("/"):
             href = "https://www.msme.gov.in" + href
 
-        desc_el = card.select_one("p, .views-field-body")
-        summary = " ".join(desc_el.get_text(" ", strip=True).split()) if desc_el else ""
-
         key = (title, href)
-        if key not in seen_in_run:
-            seen_in_run.add(key)
+        if key not in seen:
+            seen.add(key)
             items.append({
                 "title": title,
                 "summary": summary[:300],
